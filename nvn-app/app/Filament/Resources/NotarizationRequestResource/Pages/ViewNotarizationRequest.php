@@ -165,6 +165,50 @@ class ViewNotarizationRequest extends ViewRecord
                 ->color('gray')
                 ->visible(fn ($record) => (bool) $record->finalDocument)
                 ->url(fn ($record) => route('client.documents.download', $record)),
+
+            // Take the sealed copy away from the client — a mistake found
+            // after sealing. Nothing is deleted; "Seal again" issues a new one.
+            Actions\Action::make('withdrawSealed')
+                ->label('Withdraw sealed copy')
+                ->icon('heroicon-o-eye-slash')
+                ->color('danger')
+                ->visible(fn ($record) => (bool) $record->finalDocument)
+                ->requiresConfirmation()
+                ->modalHeading('Withdraw the sealed copy?')
+                ->modalDescription('The client\'s download button disappears and the download link stops working at once. '
+                    . 'Nothing is deleted, and a copy they already downloaded cannot be recalled. Their dashboard will '
+                    . 'say the copy is being corrected. Use "Seal again" to issue a new one.')
+                ->form([
+                    Forms\Components\TextInput::make('reason')->label('Why (for the audit log)')->maxLength(255),
+                ])
+                ->action(function ($record, array $data) {
+                    $count = app(\App\Services\SealedCopyService::class)->withdraw($record, $data['reason'] ?? null);
+                    Notification::make()->success()->title($count > 1 ? "{$count} sealed copies withdrawn" : 'Sealed copy withdrawn')->send();
+                }),
+
+            Actions\Action::make('resealCopy')
+                ->label('Seal again')
+                ->icon('heroicon-o-arrow-path')
+                ->color('warning')
+                ->visible(fn ($record) => $record->status === RequestStatus::Completed)
+                ->requiresConfirmation()
+                ->modalHeading('Seal this request again?')
+                ->modalDescription('A new sealed copy is made from the client\'s original upload and the marks already '
+                    . 'placed, recorded under the notary who sealed it first. It replaces any current copy in the '
+                    . 'client\'s downloads.')
+                ->form([
+                    Forms\Components\Toggle::make('notify')->label('Email the client that it is ready')->default(true),
+                ])
+                ->action(function ($record, array $data) {
+                    try {
+                        app(\App\Services\SealedCopyService::class)->reseal($record, (bool) ($data['notify'] ?? false));
+                    } catch (\App\Exceptions\DocumentNotImportableException $e) {
+                        Notification::make()->danger()->title('Could not seal')->body($e->getMessage())->persistent()->send();
+
+                        return;
+                    }
+                    Notification::make()->success()->title('Sealed again')->body('Open "View notarized document" to check it.')->send();
+                }),
         ];
     }
 

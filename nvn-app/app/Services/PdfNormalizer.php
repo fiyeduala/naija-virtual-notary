@@ -35,6 +35,90 @@ class PdfNormalizer
      */
     public function normalize(string $path): ?string
     {
+        return $this->rewrite($path, false);
+    }
+
+    /**
+     * A copy with everything typed or drawn ON the page merged INTO it.
+     *
+     * A PDF filled in with a PDF app — form fields typed into, text boxes,
+     * stamps, ink, highlights — keeps that work as annotations: a layer on top
+     * of the page, not part of it. A viewer draws the layer, so the notary sees
+     * the client's details in the editor; FPDI imports only the page beneath,
+     * so the sealed copy came out with the details missing. This bakes the
+     * layer into the page first, so what was seen is what is sealed.
+     */
+    public function flatten(string $path): ?string
+    {
+        return $this->rewrite($path, true);
+    }
+
+    /**
+     * Does this PDF carry anything drawn on top of its pages that FPDI would drop?
+     *
+     * Read from the bytes rather than through a parser, because the free parser
+     * is exactly what cannot open most of these files. Links and pop-up notes
+     * are left out: they add nothing visible to the page, and counting them
+     * would send every Word export with a table of contents through a rewrite.
+     */
+    public function hasOverlay(string $path): bool
+    {
+        $bytes = @file_get_contents($path);
+
+        if ($bytes === false || $bytes === '') {
+            return false;
+        }
+
+        if (self::overlayIn($bytes)) {
+            return true;
+        }
+
+        // Since PDF 1.5 the dictionaries that say so may be packed, compressed,
+        // into object streams, where a plain search cannot see them.
+        $offset = 0;
+
+        while (($at = strpos($bytes, '/ObjStm', $offset)) !== false) {
+            $start = strpos($bytes, 'stream', $at + 7);
+
+            if ($start === false) {
+                break;
+            }
+
+            $start += 6;
+            $start += substr($bytes, $start, 2) === "\r\n" ? 2 : (in_array($bytes[$start] ?? '', ["\n", "\r"], true) ? 1 : 0);
+            $end    = strpos($bytes, 'endstream', $start);
+
+            if ($end === false) {
+                break;
+            }
+
+            $packed = substr($bytes, $start, $end - $start);
+            $plain  = @gzuncompress($packed);
+
+            if ($plain === false) {
+                $plain = @gzuncompress(rtrim($packed, "\r\n"));
+            }
+
+            if ($plain !== false && self::overlayIn($plain)) {
+                return true;
+            }
+
+            $offset = $end + 9;
+        }
+
+        return false;
+    }
+
+    private static function overlayIn(string $text): bool
+    {
+        return (bool) preg_match(
+            '#/AcroForm\b|/Subtype\s*/(Widget|FreeText|Stamp|Ink|Square|Circle|Line|Polygon|PolyLine|Highlight|Underline|StrikeOut|Squiggly|Caret)\b#',
+            $text,
+        );
+    }
+
+    private function rewrite(string $path, bool $flatten): ?string
+    {
         $tool = $this->tool();
 
         if ($tool === null || ! is_readable($path)) {
@@ -46,14 +130,25 @@ class PdfNormalizer
         $command = $tool === 'qpdf'
             // Unpack the object streams and declare the older version, so the
             // xref is written the classic way rather than as a stream.
-            ? [config('nvn.pdf.qpdf'), '--object-streams=disable', '--force-version=1.4', $path, $target]
+            ? array_merge(
+                [config('nvn.pdf.qpdf')],
+                // Draw every filled field the way a viewer would, then fold
+                // each annotation's drawing into the page's own content.
+                $flatten ? ['--generate-appearances', '--flatten-annotations=all'] : [],
+                ['--object-streams=disable', '--force-version=1.4', $path, $target],
+            )
             // pdfwrite re-emits the page content at the requested level. It
             // rewrites rather than rasterises, so the text stays text.
-            : [
-                config('nvn.pdf.ghostscript'), '-q', '-dNOPAUSE', '-dBATCH', '-dSAFER',
-                '-sDEVICE=pdfwrite', '-dCompatibilityLevel=1.4',
-                '-sOutputFile=' . $target, $path,
-            ];
+            : array_merge(
+                [config('nvn.pdf.ghostscript'), '-q', '-dNOPAUSE', '-dBATCH', '-dSAFER',
+                 '-sDEVICE=pdfwrite', '-dCompatibilityLevel=1.4'],
+                // Draw the annotations and form fields into the page instead
+                // of carrying them across as annotations, and draw what is
+                // shown on screen — the editor's view — not only what is
+                // flagged for printing.
+                $flatten ? ['-dPreserveAnnots=false', '-dShowAcroForm=true', '-dPrinted=false'] : [],
+                ['-sOutputFile=' . $target, $path],
+            );
 
         $result = Process::timeout(120)->run($command);
 
@@ -66,6 +161,7 @@ class PdfNormalizer
         if (! $usable) {
             Log::warning('PDF normalisation failed', [
                 'tool'      => $tool,
+                'flatten'   => $flatten,
                 'exit_code' => $result->exitCode(),
                 'error'     => mb_substr($result->errorOutput(), 0, 500),
             ]);

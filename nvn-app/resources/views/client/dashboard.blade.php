@@ -406,6 +406,10 @@
                     </a>
                     @endforeach
                 </div>
+                @else
+                {{-- Completed but nothing offered: the sealed copy was withdrawn
+                     for a correction (SealedCopyService::withdraw). --}}
+                <span class="muted" style="font-size:13px;">Your sealed copy is being corrected. We will email you when it is ready.</span>
                 @endif
             </div>
             @empty

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Exceptions\DocumentHasFilledLayerException;
 use App\Exceptions\DocumentNotImportableException;
 use App\Models\NotarizationRequest;
 use App\Models\RequestDocument;
@@ -291,20 +292,30 @@ class PdfNotarizationService
      */
     private function importable(string $path): string
     {
-        if ($this->canImport($path)) {
+        // Filled-in form fields and anything else drawn on top of the page
+        // would be silently left behind by FPDI, so a file carrying them is
+        // never imported as it stands, even when FPDI could open it. If the
+        // layer cannot be merged in, the seal is refused: a sealed copy
+        // missing the client's details is worse than no seal, because the
+        // client is told it is done.
+        $overlay = $this->normalizer->hasOverlay($path);
+
+        if (! $overlay && $this->canImport($path)) {
             return $path;
         }
 
-        $rewritten = $this->normalizer->normalize($path);
+        $rewritten = $overlay
+            ? $this->normalizer->flatten($path)
+            : $this->normalizer->normalize($path);
 
         if ($rewritten === null) {
-            throw new DocumentNotImportableException();
+            throw $overlay ? new DocumentHasFilledLayerException() : new DocumentNotImportableException();
         }
 
         $this->scratch[] = $rewritten;
 
         if (! $this->canImport($rewritten)) {
-            throw new DocumentNotImportableException();
+            throw $overlay ? new DocumentHasFilledLayerException() : new DocumentNotImportableException();
         }
 
         Log::info('Sealed a PDF that needed rewriting first', [

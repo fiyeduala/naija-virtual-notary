@@ -148,9 +148,11 @@ class NotarizationRequest extends Model
      */
     public function finalDocument(): HasOne
     {
+        // The filter belongs inside ofMany: a ->where() before oldestOfMany only
+        // filters the outer row, so MIN(id) was taken over every document and
+        // landed on the client's upload — the relation was always null.
         return $this->hasOne(RequestDocument::class, 'request_id')
-                    ->where('is_final_notarized', true)
-                    ->oldestOfMany('id');
+                    ->ofMany(['id' => 'min'], fn ($q) => $q->where('is_final_notarized', true));
     }
 
     public function session(): HasOne
