@@ -290,6 +290,15 @@
                         </a>
                     @endif
 
+                    {{-- Where a wrong upload gets swapped. Offered on every
+                         active row, paid or not: the file can change right up
+                         to the seal, and the page itself says which files are
+                         past changing and why. --}}
+                    <a href="{{ route('client.request.documents', $req) }}" class="btn btn-sm btn-ghost">
+                        <x-heroicon-o-document-duplicate style="width:14px;height:14px;"/>
+                        Documents
+                    </a>
+
                     {{-- A queried category outranks the status. The request may
                          say "Paid" and be perfectly on track by every other
                          measure, and still be going nowhere until this is

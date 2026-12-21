@@ -24,6 +24,15 @@ interface VideoProvider
      */
     public function joinCredentials(Session $session, User $user, string $role): array;
 
+    /**
+     * Credentials for someone who came in on the session's guest link: a
+     * second signatory, a witness, an interpreter. They have no account, so
+     * they are named by what they typed and keyed by their session_guests
+     * row. Never an owner of the call. A provider that cannot admit guests
+     * returns 'unavailable' => 'guests_unsupported' and no token.
+     */
+    public function guestCredentials(Session $session, string $name, string $guestKey): array;
+
     /** A short machine name, e.g. 'agora', 'daily', 'manual'. */
     public function name(): string;
 }

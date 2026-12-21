@@ -39,6 +39,21 @@ class ManualVideoProvider implements VideoProvider
         ];
     }
 
+    /** Preview mode has no call for anybody to join, guest or otherwise. */
+    public function guestCredentials(Session $session, string $name, string $guestKey): array
+    {
+        return [
+            'provider'    => $this->name(),
+            'room'        => $this->ensureRoom($session),
+            'token'       => null,
+            'url'         => null,
+            'identity'    => $guestKey,
+            'userName'    => $name,
+            'role'        => 'guest',
+            'unavailable' => 'guests_unsupported',
+        ];
+    }
+
     public function name(): string
     {
         return 'manual';

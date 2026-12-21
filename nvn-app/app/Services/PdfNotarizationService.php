@@ -6,6 +6,7 @@ use App\Exceptions\DocumentNotImportableException;
 use App\Models\NotarizationRequest;
 use App\Models\RequestDocument;
 use App\Support\AuditLogger;
+use App\Support\ImageOrientation;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -118,13 +119,27 @@ class PdfNotarizationService
         $pdf->setPrintFooter(false);
         $pdf->SetAutoPageBreak(false);
 
+        // Pages the notary turned upright in the editor ("Turn page"): page
+        // number => 90, 180 or 270 degrees clockwise. Their marks were placed
+        // on the turned page, so the page is turned here before they go on.
+        $turns = (array) ($source->page_rotations ?? []);
+
         if (in_array($ext, ['jpg', 'jpeg', 'png', 'gif', 'webp'])) {
             // ── Image source: create a PDF page sized to the image ──────────
-            [$imgW, $imgH] = @getimagesize($sourcePath) ?: [1, 1];
-            $pageW = 210.0; // A4 width in mm
-            $pageH = ($imgH / max($imgW, 1)) * $pageW;
-            $pdf->AddPage('P', [$pageW, $pageH]);
-            $pdf->Image($sourcePath, 0, 0, $pageW, $pageH, strtoupper($ext === 'jpg' ? 'jpeg' : $ext));
+            //
+            // Upright first: the browser honoured the photo's EXIF orientation
+            // when the notary placed the marks, and TCPDF would not.
+            $imagePath = ImageOrientation::upright($sourcePath, $this->scratch);
+            $imageType = $imagePath !== $sourcePath ? 'JPEG' : strtoupper($ext === 'jpg' ? 'jpeg' : $ext);
+
+            [$imgW, $imgH] = @getimagesize($imagePath) ?: [1, 1];
+            $baseW = 210.0; // A4 width in mm
+            $baseH = ($imgH / max($imgW, 1)) * $baseW;
+
+            [$pageW, $pageH] = $this->addTurnedPage(
+                $pdf, $baseW, $baseH, (int) ($turns[1] ?? $turns['1'] ?? 0),
+                fn () => $pdf->Image($imagePath, 0, 0, $baseW, $baseH, $imageType),
+            );
 
             foreach ($placements->get(1, []) as $placement) {
                 $this->renderPlacement($pdf, $placement, $pageW, $pageH);
@@ -158,12 +173,11 @@ class PdfNotarizationService
                 $tplId = $pdf->importPage($pageNo);
                 $size  = $pdf->getTemplateSize($tplId);
 
-                $orientation = $size['width'] > $size['height'] ? 'L' : 'P';
-                $pdf->AddPage($orientation, [$size['width'], $size['height']]);
-                $pdf->useTemplate($tplId, 0, 0, $size['width'], $size['height']);
-
-                $pageW = $size['width'];
-                $pageH = $size['height'];
+                [$pageW, $pageH] = $this->addTurnedPage(
+                    $pdf, $size['width'], $size['height'],
+                    (int) ($turns[$pageNo] ?? $turns[(string) $pageNo] ?? 0),
+                    fn () => $pdf->useTemplate($tplId, 0, 0, $size['width'], $size['height']),
+                );
 
                 foreach ($placements->get($pageNo, []) as $placement) {
                     $this->renderPlacement($pdf, $placement, $pageW, $pageH);
@@ -348,13 +362,87 @@ class PdfNotarizationService
     }
 
     /**
-     * Render a single placement onto the current page.
+     * Add a page and draw its content turned clockwise by $turn degrees.
+     *
+     * $draw puts the content down at (0, 0) at its own size, $w × $h. A
+     * quarter turn either way swaps the page's width and height. The pivots
+     * are the points that land the turned content exactly on the new page:
+     * for a clockwise quarter turn of a $w × $h box about ($h/2, $h/2), its
+     * top-left corner ends at ($h, 0) and its bottom-left at (0, 0).
+     *
+     * TCPDF's Rotate() is anticlockwise and the editor's turns are
+     * clockwise, hence the negative angles.
+     *
+     * @return array{0: float, 1: float} the new page's width and height
+     */
+    private function addTurnedPage(Fpdi $pdf, float $w, float $h, int $turn, callable $draw): array
+    {
+        $turn = (($turn % 360) + 360) % 360;
+        if (! in_array($turn, [90, 180, 270], true)) {
+            $turn = 0;
+        }
+
+        [$pageW, $pageH] = ($turn === 90 || $turn === 270) ? [$h, $w] : [$w, $h];
+
+        $pdf->AddPage($pageW > $pageH ? 'L' : 'P', [$pageW, $pageH]);
+
+        if ($turn === 0) {
+            $draw();
+
+            return [$pageW, $pageH];
+        }
+
+        $pdf->StartTransform();
+        match ($turn) {
+            90  => $pdf->Rotate(-90, $h / 2, $h / 2),
+            180 => $pdf->Rotate(180, $w / 2, $h / 2),
+            270 => $pdf->Rotate(90, $w / 2, $w / 2),
+        };
+        $draw();
+        $pdf->StopTransform();
+
+        return [$pageW, $pageH];
+    }
+
+    /**
+     * Render a single placement onto the current page, turned as the notary
+     * turned it.
+     *
+     * The stored box is the mark's UNTURNED box, and the turn is clockwise
+     * about its centre — the same as CSS rotate() in the editor — so the mark
+     * is drawn unturned inside a rotation about that centre.
+     */
+    private function renderPlacement(Fpdi $pdf, $placement, float $pageW, float $pageH): void
+    {
+        $rotation = fmod((float) ($placement->rotation ?? 0), 360.0);
+
+        if (abs($rotation) < 0.05) {
+            $this->drawPlacement($pdf, $placement, $pageW, $pageH);
+
+            return;
+        }
+
+        $cx = ($placement->x + ($placement->width ?? 0) / 2) * $pageW;
+        $cy = ($placement->y + ($placement->height ?? 0) / 2) * $pageH;
+
+        $pdf->StartTransform();
+        $pdf->Rotate(-$rotation, $cx, $cy);
+
+        try {
+            $this->drawPlacement($pdf, $placement, $pageW, $pageH);
+        } finally {
+            $pdf->StopTransform();
+        }
+    }
+
+    /**
+     * Draw a single placement, unturned, onto the current page.
      *
      * x/y are the normalized TOP-LEFT corner and width/height the normalized size,
      * matching what the browser editor stores (see public/js/notarize-editor.js).
      * Both TCPDF's Image() and SetXY() anchor at the top-left, so they map directly.
      */
-    private function renderPlacement(Fpdi $pdf, $placement, float $pageW, float $pageH): void
+    private function drawPlacement(Fpdi $pdf, $placement, float $pageW, float $pageH): void
     {
         // Normalized (0..1) → page units (mm)
         $x = $placement->x * $pageW;
@@ -382,6 +470,10 @@ class PdfNotarizationService
 
                 return;
             }
+
+            // A signature photographed on a phone carries the same sideways
+            // note as any other photo; the editor showed it upright.
+            $imgPath = ImageOrientation::upright($imgPath, $this->scratch);
 
             $pdf->Image(
                 $imgPath, $x, $y, $w ?: 0, $h ?: 0,

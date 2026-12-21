@@ -203,6 +203,24 @@
             </form>
             @endif
         </div>
+        {{-- Replace is offered paid or not, unlike Remove and Add above: a swap
+             keeps the document count, so the fee agreed at checkout still
+             covers it. Gone once the job is sealed. --}}
+        @if (app(\App\Services\DocumentReplacementService::class)->canReplace($doc, auth()->user()))
+        <details style="padding:6px 0 10px; border-bottom:1px solid var(--line);"
+                 @if ($errors->has('replacement_' . $doc->id)) open @endif>
+            <summary class="text-sm" style="cursor:pointer; color:var(--brand-dark);">Replace this file</summary>
+            <form method="POST" action="{{ route('documents.replace', $doc) }}" enctype="multipart/form-data"
+                  style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:8px;">
+                @csrf
+                <input type="file" name="file" accept=".pdf,.doc,.docx,.jpg,.jpeg,.png" required class="text-sm">
+                <button type="submit" class="btn btn-ghost btn-sm">Upload replacement</button>
+            </form>
+            <div class="text-sm muted" style="margin-top:6px;">
+                Marks already placed on this document are cleared and must be placed again.
+            </div>
+        </details>
+        @endif
         @endforeach
 
         @if ($isDraft)

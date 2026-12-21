@@ -109,6 +109,8 @@ return [
             'session.join',
             'session.notarize',
             'session.done',
+            // The guest's view of the same call.
+            'session.guest',
             // The notary desk and the screens worked from it. This is staff
             // working, not a visitor who might need help buying something, and
             // the widget sits over the request cards.

@@ -87,7 +87,52 @@ class DailyVideoProvider implements VideoProvider
             return array_merge($credentials, ['unavailable' => self::UNREACHABLE]);
         }
 
-        $token = $this->meetingToken($room, $user, $isOwner, $this->expiry($session));
+        $token = $this->meetingToken($room, $this->displayName($user), (string) $user->id, $isOwner, $this->expiry($session));
+
+        if ($token === null) {
+            return array_merge($credentials, ['room' => $room, 'unavailable' => self::UNREACHABLE]);
+        }
+
+        return array_merge($credentials, [
+            'room'  => $room,
+            'url'   => $this->roomUrl($room),
+            'token' => $token,
+        ]);
+    }
+
+    /**
+     * A guest joins the same private room on a token of their own. Not an
+     * owner, so they cannot remove anybody, end the call for everyone, or
+     * change the room. "(guest)" goes on their tile so the notary can see at
+     * a glance who came in on the link and who is on the booking.
+     */
+    public function guestCredentials(Session $session, string $name, string $guestKey): array
+    {
+        $userName = Str::limit(trim($name) ?: 'Guest', 40, '') . ' (guest)';
+
+        $credentials = [
+            'provider'    => $this->name(),
+            'room'        => $session->video_room_id ?: $this->roomName($session),
+            'url'         => null,
+            'token'       => null,
+            'identity'    => $guestKey,
+            'userName'    => $userName,
+            'role'        => 'guest',
+            'isOwner'     => false,
+            'unavailable' => null,
+        ];
+
+        if (! $this->configured()) {
+            return array_merge($credentials, ['unavailable' => self::NOT_CONFIGURED]);
+        }
+
+        $room = $this->provisionRoom($session);
+
+        if ($room === null) {
+            return array_merge($credentials, ['unavailable' => self::UNREACHABLE]);
+        }
+
+        $token = $this->meetingToken($room, $userName, $guestKey, false, $this->expiry($session));
 
         if ($token === null) {
             return array_merge($credentials, ['room' => $room, 'unavailable' => self::UNREACHABLE]);
@@ -196,13 +241,13 @@ class DailyVideoProvider implements VideoProvider
 
     // ── Tokens ───────────────────────────────────────────────────────────────
 
-    private function meetingToken(string $room, User $user, bool $isOwner, int $expiry): ?string
+    private function meetingToken(string $room, string $userName, string $userId, bool $isOwner, int $expiry): ?string
     {
         $response = $this->send(fn (PendingRequest $r) => $r->post($this->endpoint('meeting-tokens'), [
             'properties' => [
                 'room_name'          => $room,
-                'user_name'          => $this->displayName($user),
-                'user_id'            => (string) $user->id,
+                'user_name'          => $userName,
+                'user_id'            => $userId,
                 'is_owner'           => $isOwner,
                 'exp'                => $expiry,
                 'start_video_off'    => false,
@@ -213,7 +258,7 @@ class DailyVideoProvider implements VideoProvider
         ]));
 
         if ($response === null || ! $response->successful()) {
-            $this->failed('token.create', $response, ['room' => $room, 'user_id' => $user->id]);
+            $this->failed('token.create', $response, ['room' => $room, 'user_id' => $userId]);
 
             return null;
         }

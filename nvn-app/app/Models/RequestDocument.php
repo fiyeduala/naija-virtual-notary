@@ -12,7 +12,11 @@ class RequestDocument extends Model
 
     protected function casts(): array
     {
-        return ['is_final_notarized' => 'boolean'];
+        return [
+            'is_final_notarized' => 'boolean',
+            'page_rotations'     => 'array',
+            'replaced_at'        => 'datetime',
+        ];
     }
 
     public function request(): BelongsTo

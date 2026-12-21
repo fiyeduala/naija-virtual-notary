@@ -19,6 +19,7 @@ class Session extends Model
             'actual_start_at'    => 'datetime',
             'actual_end_at'      => 'datetime',
             'identity_verified'  => 'boolean',
+            'guest_link_created_at' => 'datetime',
         ];
     }
 
@@ -30,6 +31,17 @@ class Session extends Model
     public function participants(): HasMany
     {
         return $this->hasMany(SessionParticipant::class);
+    }
+
+    /** People who came into the call on the guest link. */
+    public function guests(): HasMany
+    {
+        return $this->hasMany(SessionGuest::class);
+    }
+
+    public function guestLinkCreator(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'guest_link_created_by');
     }
 
     public function verificationRecord(): HasOne

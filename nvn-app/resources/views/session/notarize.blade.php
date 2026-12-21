@@ -112,7 +112,94 @@
     color: var(--ink);
 }
 
+/* ── Turn knob: a dot on a stem above the mark ─────────────────── */
+.nvn-rot {
+    position: absolute; left: 50%; top: -30px;
+    width: 14px; height: 14px; margin-left: -7px;
+    border-radius: 50%;
+    background: #fff; border: 2px solid var(--brand);
+    display: none; z-index: 3;
+    cursor: grab; touch-action: none;
+}
+.nvn-rot::after {
+    /* The stem, drawn down to the mark's top edge. */
+    content: ''; position: absolute; left: 50%; top: 100%;
+    width: 1.5px; height: 16px; margin-left: -.75px;
+    background: var(--brand); pointer-events: none;
+}
+.nvn-placement.is-selected .nvn-rot { display: block; }
+
+/* Fingers are not mouse pointers: everything that is grabbed gets bigger, and
+   the 11px corners that were impossible to hit on a phone become 24px. */
+@media (pointer: coarse) {
+    .nvn-handle { width: 24px; height: 24px; border-radius: 50%; border-width: 2px; }
+    .nvn-handle--nw { top: -13px; left:  -13px; }
+    .nvn-handle--ne { top: -13px; right: -13px; }
+    .nvn-handle--sw { bottom: -13px; left:  -13px; }
+    .nvn-handle--se { bottom: -13px; right: -13px; }
+    .nvn-rot { width: 26px; height: 26px; margin-left: -13px; top: -46px; }
+    .nvn-rot::after { height: 20px; }
+    /* Moved off the corner, where it sat under the resize handle. */
+    .nvn-placement .del-btn { width: 26px; height: 26px; top: -44px; right: auto; left: 50%; margin-left: 20px; font-size: 15px; }
+    .nvn-placement:hover .nvn-handle,
+    .nvn-placement:hover .del-btn { display: none; }
+    .nvn-placement.is-selected .nvn-handle { display: block; }
+    .nvn-placement.is-selected .del-btn { display: flex; }
+}
+
+/* ── Viewer ────────────────────────────────────────────────────── */
 #pdf-loading { text-align:center; padding: 40px 0; color: rgba(255,255,255,.7); font-size: 14px; }
+#pdf-viewer {
+    border: 1px solid var(--line); border-radius: var(--radius-sm);
+    background: #525659; padding: 14px;
+    /* A box of its own that scrolls both ways, so a zoomed page can be panned
+       and the controls above it stay in reach. Native pinch is off in here
+       (the editor's own pinch zooms the document, not the whole website), but
+       one-finger scrolling still works. */
+    height: min(78vh, 1100px); min-height: 320px;
+    overflow: auto; overscroll-behavior: contain;
+    touch-action: pan-x pan-y;
+}
+#pdf-wrap { width: max-content; min-width: 100%; padding-top: 34px; }
+.nvn-page-box { margin: 0 auto 22px; width: max-content; }
+.nvn-page-head {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    margin: 0 auto 6px; min-height: 26px;
+    color: rgba(255,255,255,.7); font-size: 11.5px;
+}
+.nvn-page-turn {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 4px 9px; border-radius: 6px;
+    border: 1px solid rgba(255,255,255,.25); background: rgba(255,255,255,.08);
+    color: #fff; font-size: 11.5px; cursor: pointer;
+}
+.nvn-page-turn:hover { background: rgba(255,255,255,.18); }
+.nvn-page {
+    position: relative; margin: 0 auto;
+    background: #fff; box-shadow: 0 2px 12px rgba(0,0,0,.3);
+    /* Not hidden: a selected mark's knob and handles stick out past its box,
+       and near the top edge they would be cut off and ungrabbable. The canvas
+       is exactly the page's size, so nothing else can spill. */
+    overflow: visible;
+}
+.nvn-canvas { display: block; width: 100%; height: 100%; }
+.nvn-overlay { position: absolute; inset: 0; z-index: 3; }
+
+/* ── Bar above the viewer: zoom, and what to do with the selected mark ── */
+.editor-bar {
+    position: sticky; top: 0; z-index: 30;
+    display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap;
+    margin-bottom: 8px; padding: 8px 10px;
+    background: var(--surface, #fff); border: 1px solid var(--line); border-radius: var(--radius-sm);
+}
+.editor-bar .grp { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.editor-bar .grp[hidden] { display: none; }
+.editor-bar .lbl { font-size: 12px; color: var(--muted); font-weight: 600; margin-right: 2px; }
+.editor-bar .btn { min-width: 36px; justify-content: center; }
+#zoom-label { min-width: 62px; }
+@media (pointer: coarse) {
+    .editor-bar .btn { min-height: 38px; min-width: 42px; }
+}
 
 /* ── Document tabs ─────────────────────────────────────────────── */
 .doc-tabs { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -170,7 +257,7 @@
             <h1>Notarize document</h1>
             <span class="pill" style="background:rgba(255,255,255,.12); color:#fff;">{{ $request->reference }}</span>
         </div>
-        <div class="sub">Drag or click a tool below, then click on the page to place it. Drag corners to resize, double-click to remove.</div>
+        <div class="sub">Tap a tool below, then tap the page to place it. Drag corners to resize, the round knob to turn, double-click to remove.</div>
     </div>
 </div>
 
@@ -294,13 +381,36 @@
         </div>
         <div class="editor-help">
             <p><strong>Place</strong> — click a tool above (it turns green), then click the document. Or drag the tool straight onto the page to place several in a row.</p>
-            <p><strong>Move &amp; resize</strong> — drag an item to reposition it; drag a corner handle to resize. Corners keep the original proportions — hold <kbd>Shift</kbd> while dragging to stretch freely. Arrow keys nudge the selected item.</p>
+            <p><strong>Move &amp; resize</strong> — drag an item to reposition it; drag a corner handle to resize. Corners keep the original proportions — hold <kbd>Shift</kbd> while dragging to stretch freely. Arrow keys nudge the selected item; <kbd>+</kbd> and <kbd>−</kbd> resize it.</p>
+            <p><strong>Turn</strong> — drag the round knob above a selected item. It clicks into place at upright and each quarter turn; hold <kbd>Shift</kbd> for any angle. <kbd>R</kbd> turns a quarter. On a phone, put two fingers on an item and pinch to resize, twist to turn.</p>
+            <p><strong>The page itself</strong> — zoom with the buttons above the document, <kbd>Ctrl</kbd> + scroll, or pinch with two fingers. If a scan came in sideways, press <em>Turn page</em> above it; the sealed copy is turned the same way.</p>
             <p><strong>Remove</strong> — hover an item and click the red ×, double-click it, or select it and press <kbd>Delete</kbd>.</p>
         </div>
     </div>
 
-    {{-- PDF viewer --}}
-    <div style="border:1px solid var(--line); border-radius:var(--radius-sm); overflow:auto; background:#525659; padding:14px; min-height:300px;">
+    {{-- Zoom, and the selected mark's controls. Buttons as well as gestures,
+         because a twist of two fingers on a 30px stamp is a lot to ask, and a
+         mouse has no second finger at all. --}}
+    <div class="editor-bar">
+        <div class="grp">
+            <span class="lbl">Zoom</span>
+            <button type="button" class="btn btn-ghost btn-sm" data-zoom="out" title="Zoom out" aria-label="Zoom out">−</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-zoom="fit" id="zoom-label" title="Fit to width">100%</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-zoom="in" title="Zoom in" aria-label="Zoom in">+</button>
+        </div>
+        <div class="grp" id="sel-ctl" hidden>
+            <span class="lbl">Selected mark</span>
+            <button type="button" class="btn btn-ghost btn-sm" data-sel="rot-left" title="Turn left 90°" aria-label="Turn left">⟲</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-sel="rot-right" title="Turn right 90°" aria-label="Turn right">⟳</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-sel="rot-reset" title="Make upright again">Upright</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-sel="smaller" title="Smaller" aria-label="Smaller">A−</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-sel="larger" title="Larger" aria-label="Larger">A+</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-sel="delete" title="Remove" style="color:var(--danger);">Remove</button>
+        </div>
+    </div>
+
+    {{-- Document viewer --}}
+    <div id="pdf-viewer">
         <div id="pdf-loading">Loading document…</div>
         <div id="pdf-wrap"></div>
     </div>
@@ -343,6 +453,10 @@
     csrf:        "{{ csrf_token() }}",
     fileExt:     "{{ $fileExt }}",
     existing:    @json($placements),
+    // Pages already turned upright, and the file this editor was opened on —
+    // a save is refused if the uploader has swapped it since.
+    pageRotations: @json((object) ($document->page_rotations ?? [])),
+    documentVersion: @json($document->file_hash_sha256),
   };
 </script>
 {{-- Fingerprinted by modification time. Without it, a notary whose browser (or

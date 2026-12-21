@@ -117,6 +117,18 @@ class DocxRenderer
         return $target;
     }
 
+    /**
+     * Throw away this document's rendition.
+     *
+     * The rendition is keyed on the row id, and a replaced upload keeps its id,
+     * so without this the editor would go on showing — and the sealer sealing —
+     * the PDF of the file the client just took back.
+     */
+    public function forget(RequestDocument $document): void
+    {
+        Storage::disk('private')->delete('renditions/docx-' . $document->id . '-v' . self::VERSION . '.pdf');
+    }
+
     /** Render a .docx file to PDF bytes. */
     public function toPdf(string $sourcePath): string
     {

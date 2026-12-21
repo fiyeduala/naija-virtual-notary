@@ -41,8 +41,9 @@ return [
         // already on the call stays on it.
         'room_ttl_minutes' => (int) env('DAILY_ROOM_TTL_MINUTES', 240),
 
-        // Client + notary, with headroom for an admin stepping in as fallback.
-        'max_participants' => (int) env('DAILY_MAX_PARTICIPANTS', 5),
+        // Client + notary, an admin stepping in as fallback, and people who come
+        // in on the guest link (a second signatory, a witness, an interpreter).
+        'max_participants' => (int) env('DAILY_MAX_PARTICIPANTS', 8),
 
         // The camera/mic check before joining. Worth the extra click — most
         // "I can't hear you" happens because a device was wrong from the start.

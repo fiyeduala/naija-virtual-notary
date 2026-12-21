@@ -67,6 +67,25 @@ class AgoraVideoProvider implements VideoProvider
         return null;
     }
 
+    /**
+     * Agora was never finished (tokenFor() returns null), and a guest has no
+     * numeric user id to give it, so guests are refused outright rather than
+     * half-supported.
+     */
+    public function guestCredentials(Session $session, string $name, string $guestKey): array
+    {
+        return [
+            'provider'    => $this->name(),
+            'channel'     => $session->video_room_id,
+            'token'       => null,
+            'url'         => null,
+            'identity'    => $guestKey,
+            'userName'    => $name,
+            'role'        => 'guest',
+            'unavailable' => 'guests_unsupported',
+        ];
+    }
+
     public function name(): string
     {
         return 'agora';

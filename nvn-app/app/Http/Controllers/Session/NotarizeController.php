@@ -180,10 +180,21 @@ class NotarizeController extends Controller
             ],
             'placements.*.text_value' => ['nullable', 'string', 'max:500'],
             'placements.*.page'       => ['required', 'integer', 'min:1'],
-            'placements.*.x'          => ['required', 'numeric', 'between:0,1'],
-            'placements.*.y'          => ['required', 'numeric', 'between:0,1'],
-            'placements.*.width'      => ['nullable', 'numeric', 'between:0,1'],
-            'placements.*.height'     => ['nullable', 'numeric', 'between:0,1'],
+            // The top-left of the mark's box BEFORE it is turned. A turned mark
+            // is kept on the page by its outline as drawn, so the unturned box
+            // can hang past an edge — a tall stamp turned sideways near the
+            // margin — and these are let a little outside 0..1 for that.
+            'placements.*.x'          => ['required', 'numeric', 'between:-1,2'],
+            'placements.*.y'          => ['required', 'numeric', 'between:-1,2'],
+            'placements.*.width'      => ['nullable', 'numeric', 'between:0,1.5'],
+            'placements.*.height'     => ['nullable', 'numeric', 'between:0,1.5'],
+            // Degrees clockwise about the mark's centre, as CSS draws it.
+            'placements.*.rotation'   => ['nullable', 'numeric', 'between:-360,360'],
+            // Pages the notary turned upright: {"<page>": 90|180|270}.
+            'page_rotations'          => ['nullable', 'array'],
+            'page_rotations.*'        => ['integer', Rule::in([0, 90, 180, 270])],
+            // The hash of the file the editor was showing. See below.
+            'document_version'        => ['nullable', 'string', 'max:64'],
         ], [
             'placements.*.asset_id.in' => 'That signature, stamp or seal is not one you may place on this document.',
             'placements.*.signature_document_id.in' => 'That signature is not one the client uploaded to this request.',
@@ -208,8 +219,29 @@ class NotarizeController extends Controller
 
         $document = $this->currentDocument($request);
 
-        DB::transaction(function () use ($document, $data) {
+        // The uploader may swap the file while the editor is open on it (see
+        // DocumentReplacementService). Marks placed on the old pages mean
+        // nothing on the new ones, so a save from a page still showing the old
+        // file is refused rather than pasted onto a document it was not made for.
+        if (filled($data['document_version'] ?? null)
+            && ! hash_equals((string) $document->file_hash_sha256, (string) $data['document_version'])) {
+            return response()->json([
+                'message' => 'This document was replaced with a new file while you were working on it, '
+                    . 'so nothing was saved. Reload the page to see the new file, then place your marks again.',
+            ], 409);
+        }
+
+        $pageRotations = $this->pageRotations($data['page_rotations'] ?? null);
+
+        DB::transaction(function () use ($document, $data, $pageRotations) {
             DocumentPlacement::where('document_id', $document->id)->delete();
+
+            // Only written when the editor sent it, so a browser still running
+            // the editor from before page turning existed cannot quietly reset
+            // pages another tab turned.
+            if (array_key_exists('page_rotations', $data)) {
+                $document->update(['page_rotations' => $pageRotations ?: null]);
+            }
 
             foreach ($data['placements'] as $p) {
                 DocumentPlacement::create([
@@ -226,6 +258,7 @@ class NotarizeController extends Controller
                     'y'           => $p['y'],
                     'width'       => $p['width'] ?? null,
                     'height'      => $p['height'] ?? null,
+                    'rotation'    => $this->normalizeAngle((float) ($p['rotation'] ?? 0)),
                     'placed_by'   => Auth::id(),
                 ]);
             }
@@ -247,6 +280,45 @@ class NotarizeController extends Controller
                 ->map(fn ($d) => ['id' => $d->id, 'label' => $d->label()])
                 ->values(),
         ]);
+    }
+
+    /**
+     * {"<page>": degrees} with only real page numbers and real turns kept.
+     *
+     * The values are already limited to 0/90/180/270 by validation; the keys
+     * cannot be, because Laravel validates an array's values and not its keys.
+     */
+    private function pageRotations(?array $raw): array
+    {
+        $out = [];
+
+        foreach ((array) $raw as $page => $deg) {
+            if (filter_var($page, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) === false) {
+                continue;
+            }
+
+            if ((int) $deg !== 0) {
+                $out[(string) (int) $page] = (int) $deg;
+            }
+        }
+
+        ksort($out, SORT_NUMERIC);
+
+        return $out;
+    }
+
+    /** Fold any angle into [0, 360), rounded to a tenth of a degree. */
+    private function normalizeAngle(float $deg): float
+    {
+        $deg = fmod($deg, 360.0);
+
+        if ($deg < 0) {
+            $deg += 360.0;
+        }
+
+        $deg = round($deg, 1);
+
+        return $deg >= 360.0 ? 0.0 : $deg;
     }
 
     /** Finalize: generate the sealed PDF, complete the request, notify the client. */
