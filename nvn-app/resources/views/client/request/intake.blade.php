@@ -119,17 +119,17 @@
         <label>How would you like to sign your document?</label>
         <div style="display:flex; gap:18px; margin-top:6px; margin-bottom:10px; flex-wrap:wrap;">
             <label style="font-weight:400; display:flex; gap:8px; align-items:center; cursor:pointer;">
-                <input type="radio" name="signing_method" value="presigned" style="width:auto; accent-color:var(--brand);" checked onclick="toggleSigning('presigned')">
+                <input type="radio" name="signing_method" value="presigned" style="width:auto; accent-color:var(--brand);" @checked(old('signing_method', 'presigned') !== 'inapp')>
                 I'll upload an already-signed document
             </label>
             <label style="font-weight:400; display:flex; gap:8px; align-items:center; cursor:pointer;">
-                <input type="radio" name="signing_method" value="inapp" style="width:auto; accent-color:var(--brand);" onclick="toggleSigning('inapp')">
+                <input type="radio" name="signing_method" value="inapp" style="width:auto; accent-color:var(--brand);" @checked(old('signing_method') === 'inapp')>
                 Sign in the app (draw my signature now)
             </label>
         </div>
 
-        <div id="presign-note" class="text-sm muted" style="margin-bottom:10px;">Please sign and fill the document before uploading.</div>
-        <div id="inapp-sig" style="display:none; margin-bottom:16px;">
+        <div id="presign-note" class="text-sm muted" style="margin-bottom:10px;{{ old('signing_method') === 'inapp' ? ' display:none;' : '' }}">Please sign and fill the document before uploading.</div>
+        <div id="inapp-sig" style="{{ old('signing_method') === 'inapp' ? '' : 'display:none; ' }}margin-bottom:16px;">
             <label>Draw your signature below</label>
             <canvas id="sig-canvas" width="540" height="130"
                 style="border:1px solid var(--line); border-radius:8px; background:#fff; cursor:crosshair; touch-action:none; max-width:100%;"></canvas>
@@ -140,6 +140,14 @@
             <input type="hidden" name="client_signature" id="sig-data">
         </div>
 
+        @if ($errors->any())
+            {{-- A browser never refills a file input, so after a failed
+                 submit every upload below is empty again. Say so, or the
+                 next attempt fails on "document is required" instead. --}}
+            <div class="text-sm" style="margin-bottom:12px; padding:10px 14px; border-radius:8px; background:#fff7e6; border:1px solid #f5d38a; color:#7a5200;">
+                Please choose your document and ID again — for your security, files are not kept when the form has a problem to fix.
+            </div>
+        @endif
         <label style="margin-bottom:8px;">Upload document to be notarized</label>
         <div class="upload-zone" id="zone-document">
             <input id="document" type="file" name="document" accept=".pdf,.doc,.docx,.jpg,.jpeg,.png" required class="upload-input">
@@ -208,40 +216,39 @@
         </label>
         <div style="display:flex; gap:20px; margin-top:8px; margin-bottom:6px; flex-wrap:wrap;">
             <label style="font-weight:400; display:flex; gap:8px; align-items:center; cursor:pointer;">
-                <input type="radio" name="hard_copy" value="0" style="width:auto; accent-color:var(--brand);" checked
-                    onclick="document.getElementById('addr').style.display='none'">
+                <input type="radio" name="hard_copy" value="0" style="width:auto; accent-color:var(--brand);" @checked(old('hard_copy', '0') !== '1')>
                 No (email soft copy is fine)
             </label>
             <label style="font-weight:400; display:flex; gap:8px; align-items:center; cursor:pointer;">
-                <input type="radio" name="hard_copy" value="1" style="width:auto; accent-color:var(--brand);"
-                    onclick="document.getElementById('addr').style.display='block'">
+                <input type="radio" name="hard_copy" value="1" style="width:auto; accent-color:var(--brand);" @checked(old('hard_copy') === '1')>
                 Yes (send hard copy)
             </label>
         </div>
 
-        <div id="addr" style="display:none; margin-top:14px; background:var(--bg); border:1px solid var(--line); border-radius:var(--radius); padding:18px 20px;">
-            <label for="street">Street address</label>
-            <input id="street" type="text" name="street" value="{{ old('street') }}">
+        <div id="addr" style="{{ old('hard_copy') === '1' ? '' : 'display:none; ' }}margin-top:14px; background:var(--bg); border:1px solid var(--line); border-radius:var(--radius); padding:18px 20px;">
+            <p class="text-sm muted" style="margin:0 0 10px;">Where should we post the hard copy? Fields marked * are required.</p>
+            <label for="street">Street address *</label>
+            <input id="street" type="text" name="street" data-addr-required autocomplete="address-line1" value="{{ old('street') }}">
             <label for="apartment">Apartment, suite, etc.</label>
-            <input id="apartment" type="text" name="apartment" value="{{ old('apartment') }}">
+            <input id="apartment" type="text" name="apartment" autocomplete="address-line2" value="{{ old('apartment') }}">
             <div class="grid-2">
                 <div>
-                    <label for="city">City</label>
-                    <input id="city" type="text" name="city" value="{{ old('city') }}">
+                    <label for="city">City *</label>
+                    <input id="city" type="text" name="city" data-addr-required autocomplete="address-level2" value="{{ old('city') }}">
                 </div>
                 <div>
-                    <label for="state">State / province</label>
-                    <input id="state" type="text" name="state" value="{{ old('state') }}">
+                    <label for="state">State / province *</label>
+                    <input id="state" type="text" name="state" data-addr-required autocomplete="address-level1" value="{{ old('state') }}">
                 </div>
             </div>
             <div class="grid-2">
                 <div>
                     <label for="postal_code">ZIP / postal code</label>
-                    <input id="postal_code" type="text" name="postal_code" value="{{ old('postal_code') }}">
+                    <input id="postal_code" type="text" name="postal_code" autocomplete="postal-code" value="{{ old('postal_code') }}">
                 </div>
                 <div>
-                    <label for="country">Country</label>
-                    <select id="country" name="country">
+                    <label for="country">Country *</label>
+                    <select id="country" name="country" data-addr-required>
                         <option value="">— Please choose —</option>
                         @foreach (config('nvn.countries') as $c)
                             <option value="{{ $c }}" @selected(old('country')===$c)>{{ $c }}</option>
@@ -265,10 +272,38 @@
 </div>
 
 <script>
-function toggleSigning(method) {
+// What is shown always follows the radio that is ticked, not the click that
+// ticked it: after a failed submit, or when the browser refills the form on
+// Back, "Yes" could be ticked with the address box still hidden, and the
+// form then failed for fields nobody could see.
+function checkedValue(name) {
+    var r = document.querySelector('input[name="' + name + '"]:checked');
+    return r ? r.value : null;
+}
+function syncChoices() {
+    var method = checkedValue('signing_method') || 'presigned';
     document.getElementById('presign-note').style.display = method === 'presigned' ? '' : 'none';
     document.getElementById('inapp-sig').style.display   = method === 'inapp'     ? '' : 'none';
+
+    var hard = checkedValue('hard_copy') === '1';
+    document.getElementById('addr').style.display = hard ? '' : 'none';
+    // Required only while the box is shown: a hidden required field would
+    // block the form with a message pointing at nothing.
+    document.querySelectorAll('[data-addr-required]').forEach(function (el) {
+        el.required = hard;
+    });
 }
+function toggleSigning() { syncChoices(); }
+document.querySelectorAll('input[name="signing_method"], input[name="hard_copy"]').forEach(function (r) {
+    r.addEventListener('change', syncChoices);
+});
+document.querySelectorAll('input[name="hard_copy"][value="1"]').forEach(function (r) {
+    r.addEventListener('change', function () {
+        if (r.checked) document.getElementById('street').focus();
+    });
+});
+window.addEventListener('pageshow', syncChoices);
+syncChoices();
 
 // ── File upload zone wiring ──────────────────────────────────────────────
 (function () {
