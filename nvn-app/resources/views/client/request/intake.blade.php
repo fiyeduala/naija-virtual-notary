@@ -210,23 +210,43 @@
         @endif
 
         {{-- Delivery --}}
+        @php $deliveryChoice = old('delivery', 'none'); @endphp
         <h2 style="margin-top:28px; margin-bottom:14px;">Delivery</h2>
-        <label style="font-size:14px;">Do you need a hard copy sent to your address?
-            <span class="text-sm muted">(extra cost applies)</span>
-        </label>
+        <label style="font-size:14px;">Do you need a stamped hard copy as well as the emailed soft copy?</label>
         <div style="display:flex; gap:20px; margin-top:8px; margin-bottom:6px; flex-wrap:wrap;">
             <label style="font-weight:400; display:flex; gap:8px; align-items:center; cursor:pointer;">
-                <input type="radio" name="hard_copy" value="0" style="width:auto; accent-color:var(--brand);" @checked(old('hard_copy', '0') !== '1')>
+                <input type="radio" name="delivery" value="none" style="width:auto; accent-color:var(--brand);" @checked($deliveryChoice === 'none')>
                 No (email soft copy is fine)
             </label>
             <label style="font-weight:400; display:flex; gap:8px; align-items:center; cursor:pointer;">
-                <input type="radio" name="hard_copy" value="1" style="width:auto; accent-color:var(--brand);" @checked(old('hard_copy') === '1')>
-                Yes (send hard copy)
+                <input type="radio" name="delivery" value="post" style="width:auto; accent-color:var(--brand);" @checked($deliveryChoice === 'post')>
+                Yes, post it to me
             </label>
+            @if ($collectionAddress)
+                <label style="font-weight:400; display:flex; gap:8px; align-items:center; cursor:pointer;">
+                    <input type="radio" name="delivery" value="collect" style="width:auto; accent-color:var(--brand);" @checked($deliveryChoice === 'collect')>
+                    Yes, I'll collect it (free)
+                </label>
+            @endif
         </div>
 
-        <div id="addr" style="{{ old('hard_copy') === '1' ? '' : 'display:none; ' }}margin-top:14px; background:var(--bg); border:1px solid var(--line); border-radius:var(--radius); padding:18px 20px;">
+        @if ($collectionAddress)
+            <div id="collect-note" class="text-sm" style="{{ $deliveryChoice === 'collect' ? '' : 'display:none; ' }}margin-top:10px; padding:12px 14px; border-radius:8px; background:var(--bg); border:1px solid var(--line);">
+                Collect your stamped copy from:<br>
+                <strong style="white-space:pre-line;">{{ $collectionAddress }}</strong><br>
+                <span class="muted">We'll email you when it is ready. Bring a photo ID.</span>
+            </div>
+        @endif
+
+        <div id="addr" style="{{ $deliveryChoice === 'post' ? '' : 'display:none; ' }}margin-top:14px; background:var(--bg); border:1px solid var(--line); border-radius:var(--radius); padding:18px 20px;">
             <p class="text-sm muted" style="margin:0 0 10px;">Where should we post the hard copy? Fields marked * are required.</p>
+            <label for="country">Country *</label>
+            <select id="country" name="country" data-addr-required autocomplete="country-name">
+                <option value="">— Please choose —</option>
+                @foreach ($countries as $c)
+                    <option value="{{ $c }}" @selected(old('country') === $c)>{{ $c }}</option>
+                @endforeach
+            </select>
             <label for="street">Street address *</label>
             <input id="street" type="text" name="street" data-addr-required autocomplete="address-line1" value="{{ old('street') }}">
             <label for="apartment">Apartment, suite, etc.</label>
@@ -238,23 +258,24 @@
                 </div>
                 <div>
                     <label for="state">State / province *</label>
-                    <input id="state" type="text" name="state" data-addr-required autocomplete="address-level1" value="{{ old('state') }}">
-                </div>
-            </div>
-            <div class="grid-2">
-                <div>
-                    <label for="postal_code">ZIP / postal code</label>
-                    <input id="postal_code" type="text" name="postal_code" autocomplete="postal-code" value="{{ old('postal_code') }}">
-                </div>
-                <div>
-                    <label for="country">Country *</label>
-                    <select id="country" name="country" data-addr-required>
-                        <option value="">— Please choose —</option>
-                        @foreach (config('nvn.countries') as $c)
-                            <option value="{{ $c }}" @selected(old('country')===$c)>{{ $c }}</option>
+                    {{-- Two controls, one name: whichever is not in use is
+                         disabled, so only one is ever submitted. In Nigeria
+                         the state sets the price, so it is a list there. --}}
+                    <input id="state" type="text" name="state" data-addr-required autocomplete="address-level1"
+                           value="{{ old('country') === 'Nigeria' ? '' : old('state') }}">
+                    <select id="state-ng" name="state" data-addr-required style="display:none;" disabled>
+                        <option value="">— Choose your state —</option>
+                        @foreach ($nigerianStates as $s)
+                            <option value="{{ $s }}" @selected(old('country') === 'Nigeria' && old('state') === $s)>{{ $s }}</option>
                         @endforeach
                     </select>
                 </div>
+            </div>
+            <label for="postal_code">ZIP / postal code</label>
+            <input id="postal_code" type="text" name="postal_code" autocomplete="postal-code" value="{{ old('postal_code') }}">
+
+            <div id="delivery-price" class="text-sm" style="margin-top:12px; padding:10px 14px; border-radius:8px; background:#fff; border:1px solid var(--line);" aria-live="polite">
+                Choose your country to see the delivery fee.
             </div>
         </div>
 
@@ -276,30 +297,70 @@
 // ticked it: after a failed submit, or when the browser refills the form on
 // Back, "Yes" could be ticked with the address box still hidden, and the
 // form then failed for fields nobody could see.
+var DELIVERY_PRICES = @json($deliveryPrices);
 function checkedValue(name) {
     var r = document.querySelector('input[name="' + name + '"]:checked');
     return r ? r.value : null;
+}
+function money(minor, currency) {
+    return (currency === 'USD' ? '$' : '₦') + (minor / 100).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function syncDeliveryPrice() {
+    var box = document.getElementById('delivery-price');
+    var country = document.getElementById('country').value;
+    var cur = document.getElementById('currency') || document.querySelector('input[name="currency"]');
+    var currency = cur ? cur.value : 'NGN';
+    if (!country) { box.textContent = 'Choose your country to see the delivery fee.'; return; }
+    var row = DELIVERY_PRICES.countries[country] || {};
+    if (country === 'Nigeria') {
+        var st = document.getElementById('state-ng').value;
+        if (!st) { box.textContent = 'Choose your state to see the delivery fee.'; return; }
+        if (DELIVERY_PRICES.states[st]) row = DELIVERY_PRICES.states[st];
+    }
+    var fee = row[currency];
+    if (fee === null || fee === undefined) {
+        box.innerHTML = '<strong>Delivery fee: quoted after notarization.</strong> We\'ll email you the courier price; '
+            + 'your copy is posted once it is paid.';
+    } else {
+        box.innerHTML = '<strong>Delivery fee: ' + money(fee, currency) + '</strong>, added to your total at checkout.';
+    }
 }
 function syncChoices() {
     var method = checkedValue('signing_method') || 'presigned';
     document.getElementById('presign-note').style.display = method === 'presigned' ? '' : 'none';
     document.getElementById('inapp-sig').style.display   = method === 'inapp'     ? '' : 'none';
 
-    var hard = checkedValue('hard_copy') === '1';
-    document.getElementById('addr').style.display = hard ? '' : 'none';
-    // Required only while the box is shown: a hidden required field would
-    // block the form with a message pointing at nothing.
+    var delivery = checkedValue('delivery') || 'none';
+    var post = delivery === 'post';
+    document.getElementById('addr').style.display = post ? '' : 'none';
+    var collect = document.getElementById('collect-note');
+    if (collect) collect.style.display = delivery === 'collect' ? '' : 'none';
+
+    var nigeria = document.getElementById('country').value === 'Nigeria';
+    var stText = document.getElementById('state'), stList = document.getElementById('state-ng');
+    stText.style.display = nigeria ? 'none' : '';
+    stList.style.display = nigeria ? '' : 'none';
+    stText.disabled = nigeria;
+    stList.disabled = !nigeria;
+
+    // Required only while shown: a hidden required field would block the
+    // form with a message pointing at nothing.
     document.querySelectorAll('[data-addr-required]').forEach(function (el) {
-        el.required = hard;
+        el.required = post && !el.disabled;
     });
+    syncDeliveryPrice();
 }
 function toggleSigning() { syncChoices(); }
-document.querySelectorAll('input[name="signing_method"], input[name="hard_copy"]').forEach(function (r) {
+document.querySelectorAll('input[name="signing_method"], input[name="delivery"]').forEach(function (r) {
     r.addEventListener('change', syncChoices);
 });
-document.querySelectorAll('input[name="hard_copy"][value="1"]').forEach(function (r) {
+['country', 'state-ng', 'currency'].forEach(function (id) {
+    var el = document.getElementById(id);
+    if (el) el.addEventListener('change', syncChoices);
+});
+document.querySelectorAll('input[name="delivery"][value="post"]').forEach(function (r) {
     r.addEventListener('change', function () {
-        if (r.checked) document.getElementById('street').focus();
+        if (r.checked) document.getElementById('country').focus();
     });
 });
 window.addEventListener('pageshow', syncChoices);

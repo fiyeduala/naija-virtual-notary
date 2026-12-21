@@ -44,6 +44,7 @@ class PlatformSettingsPage extends Page implements HasForms
             'email_rate_per_minute'   => \App\Support\Settings::int('email_rate_per_minute', 30),
             'offsite_fee_ngn'         => \App\Support\Settings::offsiteFeeMinor() / 100,
             'asset_guide_url'         => \App\Support\Settings::string('asset_guide_url', ''),
+            'delivery_collection_address' => \App\Support\Settings::string('delivery_collection_address', ''),
             'tawk_property_id'        => \App\Support\Settings::string('tawk_property_id', (string) config('nvn.tawk.property_id', '')),
             'tawk_widget_id'          => \App\Support\Settings::string('tawk_widget_id', (string) config('nvn.tawk.widget_id', 'default')),
             'system_services'         => $systemProfile
@@ -100,6 +101,21 @@ class PlatformSettingsPage extends Page implements HasForms
                             ->prefix('₦')
                             ->minValue(0)
                             ->required(),
+                    ]),
+
+                // ── Hard-copy delivery ───────────────────────────────────
+                Forms\Components\Section::make('Hard-copy delivery')
+                    ->description('Delivery prices by area live under Operations → Delivery zones, and which '
+                        . 'countries a client may pick under Operations → Delivery countries. An address in '
+                        . 'an area with no price is quoted by hand from the Hard-copy fulfillment screen once '
+                        . 'the document is notarized.')
+                    ->schema([
+                        Forms\Components\Textarea::make('delivery_collection_address')
+                            ->label('Collection address')
+                            ->helperText('Where a client can pick up their hard copy for free. Leave empty '
+                                . 'and clients are not offered collection at all.')
+                            ->rows(3)
+                            ->maxLength(500),
                     ]),
 
                 // ── Partner asset guide ──────────────────────────────────
@@ -389,6 +405,7 @@ class PlatformSettingsPage extends Page implements HasForms
         // is safe to put in an href, so a mistake here shows as a missing
         // button rather than as a link that does something unexpected.
         PlatformSetting::set('asset_guide_url', trim((string) ($data['asset_guide_url'] ?? '')), 'string');
+        PlatformSetting::set('delivery_collection_address', trim((string) ($data['delivery_collection_address'] ?? '')), 'string');
 
         // Stored bare even if a full <script> block was pasted and the extractor
         // did not recognise it: a property ID that is not an ID simply produces

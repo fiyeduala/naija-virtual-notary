@@ -48,6 +48,11 @@ class ClientRequestController extends Controller
             'currencies'       => $currencies,
             'currencyDefault'  => VisitorCurrency::chargeable(VisitorCurrency::for(request())),
             'detectedAbroad'   => VisitorCurrency::detect(request()) === 'USD',
+
+            'countries'          => \App\Support\Delivery::enabledCountries(),
+            'nigerianStates'     => \App\Support\Delivery::NIGERIAN_STATES,
+            'deliveryPrices'     => \App\Support\Delivery::priceTable($currencies),
+            'collectionAddress'  => \App\Support\Delivery::collectionAddress(),
         ]);
     }
 
@@ -77,14 +82,26 @@ class ClientRequestController extends Controller
         // earned on a job somebody is halfway through paying for.
         $organization = OrganizationReferral::forRequest($user, $request);
 
-        $nrequest = DB::transaction(function () use ($user, $request, $data, $organization, $currency) {
+        $delivery = $data['delivery'] === \App\Support\Delivery::POST
+            ? \App\Support\Delivery::quote($data['country'] ?? null, $data['state'] ?? null, $currency)
+            : ['zone' => null, 'fee' => null];
+
+        $nrequest = DB::transaction(function () use ($user, $request, $data, $organization, $currency, $delivery) {
             $nrequest = NotarizationRequest::create([
                 'client_id'           => $user->id,
                 'status'              => RequestStatus::Draft,
                 'document_use'        => $data['document_use'],
                 'currency'            => $currency,
-                'hard_copy_requested' => (bool) $data['hard_copy'],
-                'delivery_address'    => $data['hard_copy'] ? [
+                // Collected copies are still printed and stamped, so they
+                // stay in the fulfilment queue alongside posted ones.
+                'hard_copy_requested' => $data['delivery'] !== 'none',
+                'delivery_method'     => $data['delivery'] !== 'none' ? $data['delivery'] : null,
+                // Frozen now, in the currency being charged, as the unit fee
+                // is: a price changed tomorrow is not what this client agreed
+                // to. Null when the address has no price: quoted after.
+                'delivery_fee_minor'  => $delivery['fee'],
+                'delivery_zone'       => $delivery['zone'],
+                'delivery_address'    => $data['delivery'] === \App\Support\Delivery::POST ? [
                     'street'      => $data['street'] ?? null,
                     'apartment'   => $data['apartment'] ?? null,
                     'city'        => $data['city'] ?? null,

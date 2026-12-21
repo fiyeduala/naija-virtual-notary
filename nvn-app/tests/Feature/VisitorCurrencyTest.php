@@ -74,7 +74,7 @@ class VisitorCurrencyTest extends TestCase
             'document'       => UploadedFile::fake()->create('deed.pdf', 40, 'application/pdf'),
             'identification' => UploadedFile::fake()->create('passport.pdf', 20, 'application/pdf'),
             'currency'       => 'NGN',
-            'hard_copy'      => 0,
+            'delivery'       => 'none',
             'consent'        => 1,
         ], $overrides);
     }

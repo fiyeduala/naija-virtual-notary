@@ -13,7 +13,10 @@
     // whenever there is more than one, because a client who uploaded three
     // files and sees a single figure will assume it is the price of one.
     $documentCount = $request->billableDocumentCount();
-    $total         = $request->displayFee();
+    // A priced delivery fee is charged in the same checkout (see
+    // RequestPaymentController::pay), so the total and the button say so.
+    $deliveryOwed  = $request->deliveryBalanceMinor();
+    $total         = \App\Models\NotarizationRequest::money($request->feeMinor() + $deliveryOwed, $request->currency);
 @endphp
 
 <div class="page-hd">
@@ -53,8 +56,31 @@
             </div>
             <div style="display:flex; justify-content:space-between; padding:9px 0; border-bottom:1px solid var(--line);">
                 <span class="text-sm muted">Hard copy</span>
-                <span class="text-sm" style="font-weight:500;">{{ $request->hard_copy_requested ? 'Yes' : 'No — email soft copy' }}</span>
+                <span class="text-sm" style="font-weight:500; text-align:right;">
+                    @if ($request->wantsPost())
+                        Posted to {{ collect([$request->delivery_address['city'] ?? null, $request->delivery_address['country'] ?? null])->filter()->implode(', ') }}
+                    @elseif ($request->wantsCollect())
+                        You'll collect it
+                    @elseif ($request->hard_copy_requested)
+                        Yes
+                    @else
+                        No — email soft copy
+                    @endif
+                </span>
             </div>
+            @if ($request->wantsPost())
+                <div style="display:flex; justify-content:space-between; gap:12px; padding:9px 0; border-bottom:1px solid var(--line);">
+                    <span class="text-sm muted">Delivery</span>
+                    <span class="text-sm" style="font-weight:500; text-align:right;">
+                        @if ($request->deliveryAwaitingQuote())
+                            Quoted after notarization
+                            <span class="muted" style="display:block; font-weight:400;">We'll email you the courier price. Your copy is posted once it is paid.</span>
+                        @else
+                            {{ $request->displayDeliveryFee() }}
+                        @endif
+                    </span>
+                </div>
+            @endif
             @if ($documentCount > 1)
                 <div style="display:flex; justify-content:space-between; padding:9px 0; border-bottom:1px solid var(--line);">
                     <span class="text-sm muted">Documents to notarise</span>

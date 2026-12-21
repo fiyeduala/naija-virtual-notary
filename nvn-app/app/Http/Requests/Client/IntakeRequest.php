@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Client;
 
+use App\Support\Delivery;
 use App\Support\VisitorCurrency;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -45,13 +46,24 @@ class IntakeRequest extends FormRequest
             )))],
 
             // Hard-copy delivery
-            'hard_copy'    => ['required', 'boolean'],
-            'street'       => ['nullable', 'required_if:hard_copy,1', 'string', 'max:255'],
+            // none | post | collect. Collect is only a choice once an admin
+            // has said where; otherwise a client would be told to come to an
+            // address nobody wrote down.
+            'delivery'     => ['required', Rule::in(array_filter([
+                'none', Delivery::POST, Delivery::collectionAddress() ? Delivery::COLLECT : null,
+            ]))],
+            'street'       => ['nullable', 'required_if:delivery,post', 'string', 'max:255'],
             'apartment'    => ['nullable', 'string', 'max:255'],
-            'city'         => ['nullable', 'required_if:hard_copy,1', 'string', 'max:255'],
-            'state'        => ['nullable', 'required_if:hard_copy,1', 'string', 'max:255'],
+            'city'         => ['nullable', 'required_if:delivery,post', 'string', 'max:255'],
+            'state'        => ['nullable', 'required_if:delivery,post', 'string', 'max:255',
+                // In Nigeria the state decides the price (Lagos is not Kano),
+                // so it is one of the 37, not whatever was typed.
+                Rule::when($this->input('delivery') === Delivery::POST && $this->input('country') === 'Nigeria',
+                    [Rule::in(Delivery::NIGERIAN_STATES)]),
+            ],
             'postal_code'  => ['nullable', 'string', 'max:30'],
-            'country'      => ['nullable', 'required_if:hard_copy,1', Rule::in(config('nvn.countries'))],
+            // Only the countries an admin has switched on.
+            'country'      => ['nullable', 'required_if:delivery,post', Rule::in(Delivery::enabledCountries())],
 
             // Consent
             'consent'      => ['accepted'],
@@ -63,6 +75,12 @@ class IntakeRequest extends FormRequest
         return [
             'consent.accepted' => 'You must agree to the privacy policy and terms, and confirm legal use, to continue.',
             'document.required' => 'Please upload the document to be notarized (signed and filled).',
+            'street.required_if'  => 'Please enter the street address to post your hard copy to.',
+            'city.required_if'    => 'Please enter the city to post your hard copy to.',
+            'state.required_if'   => 'Please enter the state or province to post your hard copy to.',
+            'state.in'            => 'Please choose your state from the list.',
+            'country.required_if' => 'Please choose the country to post your hard copy to.',
+            'country.in'          => 'We do not deliver to that country yet. Please choose one from the list.',
         ];
     }
 }

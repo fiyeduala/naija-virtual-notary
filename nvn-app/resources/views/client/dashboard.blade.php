@@ -369,6 +369,29 @@
                         @endif
                     </div>
                 </div>
+                {{-- Where the hard copy stands. The only money a finished
+                     request can still owe, and nothing is posted until it is
+                     paid — so the button sits on the row, not in an email. --}}
+                @if($req->wantsPost() || $req->wantsCollect())
+                    @php $fulfil = $req->intake_data['fulfillment'] ?? []; @endphp
+                    <div class="text-sm" style="flex-basis:100%; order:3; margin-top:8px; display:flex; flex-wrap:wrap; gap:10px; align-items:center;">
+                        @if($req->wantsCollect())
+                            <span class="muted">Hard copy: {{ ($fulfil['state'] ?? null) === 'dispatched' ? 'collected' : 'ready to collect once stamped — we will email you' }}</span>
+                        @elseif($req->deliveryAwaitingQuote())
+                            <span class="muted">Hard copy: we are working out the delivery fee and will email you the price.</span>
+                        @elseif($req->deliveryBalanceMinor() > 0)
+                            <span>Hard copy delivery: <strong>{{ $req->displayDeliveryBalance() }}</strong> to pay before we post it.</span>
+                            <form method="POST" action="{{ route('client.request.delivery.pay', $req) }}" style="margin:0;">
+                                @csrf
+                                <button class="btn btn-sm" type="submit">Pay delivery {{ $req->displayDeliveryBalance() }}</button>
+                            </form>
+                        @elseif(($fulfil['state'] ?? null) === 'dispatched')
+                            <span class="muted">Hard copy posted{{ !empty($fulfil['tracking']) ? ' — tracking: ' . $fulfil['tracking'] : '' }}.</span>
+                        @else
+                            <span class="muted">Hard copy: delivery paid, being prepared for posting.</span>
+                        @endif
+                    </div>
+                @endif
                 {{-- One badge per sealed document. A request with several is one
                      job but several finished files, and merging them would hand
                      someone a single PDF to take to three different places. --}}

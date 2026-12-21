@@ -21,6 +21,12 @@ Route::middleware(['auth', 'verified.otp', 'role:client'])->group(function () {
         ->name('client.request.payment.callback');
     Route::get('/client/request/{request}/payment/status', [RequestPaymentController::class, 'status'])
         ->name('client.request.payment.status');
+
+    // Hard-copy delivery fee on its own: the one quoted after notarization.
+    Route::post('/client/request/{request}/delivery/pay', [RequestPaymentController::class, 'payDelivery'])
+        ->name('client.request.delivery.pay');
+    Route::get('/client/request/{request}/delivery/callback', [RequestPaymentController::class, 'deliveryCallback'])
+        ->name('client.request.delivery.callback');
 });
 
 // Notary — incoming paid requests, accept / decline.

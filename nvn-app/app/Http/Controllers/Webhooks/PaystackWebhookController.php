@@ -51,6 +51,8 @@ class PaystackWebhookController extends Controller
             match ($purpose) {
                 'onboarding_fee' => OnboardingFeeController::markPaid($reference),
                 'request_fee'    => $this->fulfillment->markPaid($reference),
+                // A hard-copy delivery fee paid on its own, after it was quoted.
+                'delivery_fee'   => $this->fulfillment->markPaid($reference),
                 // A notary paying us to seal their own offsite job. Settled on
                 // its own path because nothing in the marketplace path applies:
                 // no notary to notify, no response clock to start, and no share

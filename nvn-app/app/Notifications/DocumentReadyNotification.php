@@ -37,7 +37,15 @@ class DocumentReadyNotification extends Notification
             ->line('Your document for request ' . $this->request->reference . ' has been notarized and is ready in your dashboard.')
             ->action('Download your document', route('client.documents.download', $this->request));
 
-        if ($this->request->hard_copy_requested) {
+        $r = $this->request;
+        if ($r->wantsCollect()) {
+            $mail->line('Your stamped hard copy will be ready to collect from: ' . (\App\Support\Delivery::collectionAddress() ?? 'our office')
+                . '. We\'ll email you when it is ready. Please bring a photo ID.');
+        } elseif ($r->deliveryAwaitingQuote()) {
+            $mail->line('You asked for a hard copy by post. We are working out the courier fee and will email you the price; your copy is posted once it is paid.');
+        } elseif ($r->wantsPost() && $r->deliveryBalanceMinor() > 0) {
+            $mail->line('Your hard copy is ready to post once the delivery fee of ' . $r->displayDeliveryBalance() . ' is paid. You can pay it from your dashboard.');
+        } elseif ($r->hard_copy_requested) {
             $mail->line('You requested a hard copy — we\'ll arrange delivery to your address.');
         }
 

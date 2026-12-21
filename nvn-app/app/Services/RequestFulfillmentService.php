@@ -45,6 +45,40 @@ class RequestFulfillmentService
         if ($payment) {
             $this->settle($payment);
         }
+
+        // A checkout can carry a delivery fee beside the request fee, under
+        // the same reference (see RequestPaymentController::pay), or carry
+        // only a delivery fee. Either clears with the same confirmation.
+        Payment::where('paystack_reference', $reference)
+            ->where('type', 'delivery_fee')
+            ->get()
+            ->each(fn (Payment $delivery) => $this->settleDelivery($delivery));
+    }
+
+    /**
+     * Clear a delivery fee. Nothing to start or notify: it only lets the copy
+     * leave the building. Idempotent, like settle().
+     */
+    public function settleDelivery(Payment $payment): void
+    {
+        DB::transaction(function () use ($payment) {
+            $payment = Payment::where('id', $payment->id)->lockForUpdate()->first();
+
+            if (! $payment || $payment->status === 'successful') {
+                return;
+            }
+
+            $payment->update([
+                'status'       => 'successful',
+                'completed_at' => $payment->completed_at ?? now(),
+            ]);
+
+            AuditLogger::record('delivery.paid', 'notarization_request', $payment->request_id, [
+                'reference' => $payment->paystack_reference,
+                'amount'    => $payment->amount,
+                'currency'  => $payment->currency,
+            ]);
+        });
     }
 
     /**

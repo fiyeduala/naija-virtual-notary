@@ -50,10 +50,22 @@ class RequestPaymentController extends Controller
         // figure on the review screen, which reads it from the same place.
         $amount = $request->balanceMinor();
 
+        // A priced delivery fee is collected in the same checkout, so the
+        // client pays once. It is written as its own 'delivery_fee' row under
+        // the same reference rather than folded into the request fee: payouts
+        // and partner commission are computed from request_fee rows, and a
+        // courier fee is nobody's earnings. An unpriced one is quoted later
+        // and paid through payDelivery().
+        $delivery = $request->deliveryBalanceMinor();
+
         // Guard against paying twice. Asked of the balance rather than the
         // status, because status alone cannot tell a paid request from one
         // that is paid and owes a difference — and it is the money question
         // either way.
+        if ($amount <= 0 && $delivery > 0) {
+            return $this->payDelivery($request);
+        }
+
         if ($amount <= 0) {
             return redirect()->route('client.dashboard')
                 ->with('status', 'This request is already paid.');
@@ -88,6 +100,18 @@ class RequestPaymentController extends Controller
             'meta'               => $attribution !== [] ? ['fb' => $attribution] : null,
         ]);
 
+        if ($delivery > 0) {
+            Payment::create([
+                'request_id'         => $request->id,
+                'user_id'            => Auth::id(),
+                'type'               => 'delivery_fee',
+                'amount'             => $delivery,
+                'currency'           => $request->currency,
+                'paystack_reference' => $reference,
+                'status'             => 'pending',
+            ]);
+        }
+
         // Mark the request submitted (intake complete, awaiting payment).
         if ($request->status === RequestStatus::Draft) {
             $request->update(['status' => RequestStatus::Submitted, 'submitted_at' => now()]);
@@ -95,7 +119,7 @@ class RequestPaymentController extends Controller
 
         $init = $this->paystack->initializeTransaction(
             email: Auth::user()->email,
-            amountMinor: $amount,
+            amountMinor: $amount + $delivery,
             reference: $reference,
             callbackUrl: route('client.request.payment.callback', $request),
             currency: $request->currency,
@@ -139,6 +163,77 @@ class RequestPaymentController extends Controller
         }
 
         return redirect()->route('client.request.payment.status', $request);
+    }
+
+    /**
+     * Pay a delivery fee on its own: the one quoted by hand after
+     * notarization, or a priced one left unpaid. Nothing is posted until it
+     * clears — see NotarizationRequest::deliveryCleared().
+     */
+    public function payDelivery(NotarizationRequest $request): RedirectResponse
+    {
+        $this->authorizeOwner($request);
+
+        $amount = $request->deliveryBalanceMinor();
+
+        if ($amount <= 0) {
+            return redirect()->route('client.dashboard')->with('status', $request->deliveryAwaitingQuote()
+                ? 'We are still working out your delivery fee. We will email you the price.'
+                : 'Delivery for this request is already paid.');
+        }
+
+        $reference = $this->paystack->reference('dlv');
+
+        Payment::create([
+            'request_id'         => $request->id,
+            'user_id'            => Auth::id(),
+            'type'               => 'delivery_fee',
+            'amount'             => $amount,
+            'currency'           => $request->currency,
+            'paystack_reference' => $reference,
+            'status'             => 'pending',
+        ]);
+
+        $init = $this->paystack->initializeTransaction(
+            email: Auth::user()->email,
+            amountMinor: $amount,
+            reference: $reference,
+            callbackUrl: route('client.request.delivery.callback', $request),
+            currency: $request->currency,
+            metadata: ['purpose' => 'delivery_fee', 'request_id' => $request->id],
+        );
+
+        if (! $init['authorization_url']) {
+            return back()->withErrors(['payment' => 'Could not start payment. Please try again.']);
+        }
+
+        return redirect()->away($init['authorization_url']);
+    }
+
+    public function deliveryCallback(NotarizationRequest $request): RedirectResponse
+    {
+        $this->authorizeOwner($request);
+
+        $reference = request('reference') ?? request('trxref');
+        if ($reference) {
+            try {
+                $data = $this->paystack->verifyTransaction($reference);
+                if ($this->paystack->isSuccessful($data)) {
+                    $this->fulfillment->markPaid($reference);
+                }
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::error('Paystack delivery callback verification failed', [
+                    'reference' => $reference,
+                    'error'     => $e->getMessage(),
+                ]);
+            }
+        }
+
+        $request->refresh();
+
+        return redirect()->route('client.dashboard')->with('status', $request->deliveryBalanceMinor() === 0
+            ? 'Thank you — your delivery fee is paid. We will post your hard copy and email you the tracking details.'
+            : 'We are confirming your delivery payment. This page will update once it clears.');
     }
 
     public function status(NotarizationRequest $request): View

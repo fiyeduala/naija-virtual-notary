@@ -31,6 +31,8 @@ class NotarizationRequest extends Model
             'attribution'         => 'array',
             'delivery_address'    => 'array',
             'hard_copy_requested' => 'boolean',
+            'delivery_fee_minor'  => 'integer',
+            'delivery_quoted_at'  => 'datetime',
             'was_fallback'        => 'boolean',
             'notary_notified_at'  => 'datetime',
             'fallback_due_at'     => 'datetime',
@@ -519,6 +521,70 @@ class NotarizationRequest extends Model
     }
 
     /** Minor units to a readable figure. One place, so the symbols cannot drift. */
+    /*
+    |--------------------------------------------------------------------------
+    | Hard-copy delivery
+    |--------------------------------------------------------------------------
+    | Its own money, kept apart from feeMinor() on purpose: payouts and partner
+    | commission are computed from request_fee payments, and a courier fee is
+    | nobody's earnings. See App\Support\Delivery.
+    */
+
+    public function wantsPost(): bool
+    {
+        return $this->delivery_method === \App\Support\Delivery::POST;
+    }
+
+    public function wantsCollect(): bool
+    {
+        return $this->delivery_method === \App\Support\Delivery::COLLECT;
+    }
+
+    /** Posted, and nobody has priced it yet. */
+    public function deliveryAwaitingQuote(): bool
+    {
+        return $this->wantsPost() && $this->delivery_fee_minor === null;
+    }
+
+    public function deliveryPaidMinor(): int
+    {
+        return (int) $this->payments()
+            ->where('type', 'delivery_fee')
+            ->where('status', 'successful')
+            ->sum('amount');
+    }
+
+    /** What is still owed for delivery; zero when unpriced, collected or none. */
+    public function deliveryBalanceMinor(): int
+    {
+        if (! $this->wantsPost() || $this->delivery_fee_minor === null) {
+            return 0;
+        }
+
+        return max(0, $this->delivery_fee_minor - $this->deliveryPaidMinor());
+    }
+
+    /**
+     * May the copy leave the building? Only a posted copy waits on money:
+     * unpriced or unpaid stays here. Requests from before delivery was priced
+     * (no delivery_method) are never held back by this.
+     */
+    public function deliveryCleared(): bool
+    {
+        return ! $this->wantsPost()
+            || ($this->delivery_fee_minor !== null && $this->deliveryBalanceMinor() === 0);
+    }
+
+    public function displayDeliveryFee(): string
+    {
+        return static::money((int) $this->delivery_fee_minor, $this->currency ?? 'NGN');
+    }
+
+    public function displayDeliveryBalance(): string
+    {
+        return static::money($this->deliveryBalanceMinor(), $this->currency ?? 'NGN');
+    }
+
     public static function money(int $minor, string $currency = 'NGN'): string
     {
         return ($currency === 'USD' ? '$' : '₦') . number_format($minor / 100, 2);
